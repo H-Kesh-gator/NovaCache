@@ -1,0 +1,27 @@
+# docker-compose.yml — one NovaCache node (this is a single-node
+# cache, unlike QuorumKV's multi-node cluster — there's nothing to
+# replicate to here).
+#
+#   docker compose up --build
+#   docker compose run --rm cli SET foo bar
+#   docker compose run --rm cli GET foo
+#   docker compose kill -s SIGKILL novacache   # crash it on purpose
+#   docker compose up -d novacache              # bring it back — AOF replay recovers state
+
+services:
+  novacache:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    container_name: novacache
+    volumes:
+      - novacache-data:/app/data
+    ports: ["6390:6390"]
+    command: []
+
+  cli:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    entrypoint: ["/app/novacache_cli", "novacache", "6390"]
+    network_mode: "service:novacache"
+    profiles: ["tools"]
+
+volumes:
+  novacache-data:
