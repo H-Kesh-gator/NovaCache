@@ -77,32 +77,10 @@ docker compose up -d novacache              # Recovery test
 
 MIT
 
----
-
-## 1. Suggested resume bullets
-
-```
-NovaCache — Single-Node In-Memory Data Store (Redis-style)
-C++17 · epoll / Non-Blocking I/O · RESP Protocol · Pub/Sub · AOF Persistence
-
-• Built an in-memory key-value store on a single-threaded, epoll-based event
-  loop (the same non-blocking reactor model as Redis/Nginx/libuv) handling
-  many concurrent client connections without a thread per connection.
-• Implemented the real Redis Serialization Protocol (RESP) with an
-  incremental parser that correctly reassembles commands split arbitrarily
-  across non-blocking reads, supporting string, list, and hash types.
-• Built TTL expiry (lazy + active sampling) and O(1) LRU eviction via an
-  intrusive doubly-linked list, plus a publish/subscribe system for
-  real-time channel messaging.
-• Implemented AOF (append-only file) persistence with a two-tier durability
-  model — fflush per write (survives a process crash) and periodic fsync
-  (survives power loss) — verified with an automated test that SIGKILLs the
-  server mid-write and confirms state recovers correctly on restart.
-```
 
 ---
 
-## 2. Repo layout
+## Repo layout
 
 ```
 NovaCache/
@@ -128,7 +106,7 @@ NovaCache/
 └── Makefile
 ```
 
-## 3. Building and running
+## Building and running
 
 ```bash
 make                 # bin/novacache_server, bin/novacache_cli
@@ -155,7 +133,7 @@ docker compose up -d novacache              # AOF replay recovers state
 
 ---
 
-## 4. Design decisions worth being able to explain
+## Design decisions
 
 **Why an epoll event loop instead of a thread per connection (which
 is what QuorumKV does)?** A blocking thread-per-connection model
@@ -207,7 +185,7 @@ production."
 
 ---
 
-## 5. Explicit scope cuts
+## Scope and limitations
 
 - **No Redis data types beyond string/list/hash** — no sets, sorted
   sets, streams, or bitmaps. The three implemented are enough to show
@@ -223,27 +201,3 @@ production."
   a `std::deque`, not a skip-list-backed structure; fine at the
   scale this project targets, not what a production list type would use.
 
----
-
-## 6. Likely interview questions
-
-- *"Walk me through what happens when a client sends `SET foo bar`."*
-  → `on_readable` (server.cpp) reads whatever bytes are available →
-  `RespParser::try_parse_command` (resp.cpp) assembles them into
-  `["SET","foo","bar"]` once complete → `dispatch_command`
-  (commands.cpp) looks up the handler, calls `Store::set` → the reply
-  is queued via `queue_write`, which tries an immediate `send()`
-  before falling back to waiting for `EPOLLOUT` → `is_write_command`
-  says yes, so the command is appended (and fflush'd) to the AOF.
-- *"What happens if two clients write the same key at the same
-  moment?"* → They can't, structurally — there's one thread, so
-  "at the same moment" isn't possible; whichever command's bytes
-  finish arriving and get parsed first is simply processed first,
-  same as any single-threaded server.
-- *"How do you know the crash-recovery story actually works and
-  isn't just believed to work?"* → Good, honest answer: it didn't,
-  at first — the fflush/fsync split above was found and fixed by
-  actually SIGKILLing a live server mid-write and checking the
-  restarted state, not by code review alone. That live test is now
-  `scripts/e2e_test.sh`'s chaos section, specifically so the claim
-  stays checked rather than assumed.
