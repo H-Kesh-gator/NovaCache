@@ -32,10 +32,8 @@ int main(int argc, char** argv) {
                 std::string key = trim(t.substr(0, eq));
                 std::string val = trim(t.substr(eq + 1));
                 if (key == "port") cfg.port = std::stoi(val);
-                else if (key == "max_keys") cfg.max_keys = std::stoul(val);
                 else if (key == "aof_path") cfg.aof_path = val;
                 else if (key == "aof_flush_interval_ms") cfg.aof_flush_interval_ms = std::stoll(val);
-                else if (key == "active_expire_interval_ms") cfg.active_expire_interval_ms = std::stoll(val);
             }
         }
     }

@@ -41,7 +41,7 @@ int make_listen_socket(int port) {
 } // namespace
 
 Server::Server(ServerConfig cfg)
-    : cfg_(std::move(cfg)), store_(cfg_.max_keys), aof_(cfg_.aof_path) {}
+    : cfg_(std::move(cfg)), aof_(cfg_.aof_path) {}
 
 void Server::replay_aof() {
     CommandContext replay_ctx{store_, pubsub_, -1, [](int, const std::string&) {}};
@@ -59,16 +59,12 @@ void Server::run() {
     int listen_fd = make_listen_socket(cfg_.port);
     loop_.add_fd(listen_fd, [this, listen_fd] { on_accept(listen_fd); }, nullptr);
 
-    loop_.add_periodic_timer(cfg_.active_expire_interval_ms, [this] {
-        store_.active_expire_cycle(20);
-    });
     loop_.add_periodic_timer(cfg_.aof_flush_interval_ms, [this] {
         aof_.flush();
     });
 
     NC_LOG(LogLevel::INFO, "NovaCache listening on :" + std::to_string(cfg_.port) +
-                            " (max_keys=" + std::to_string(cfg_.max_keys) +
-                            ", aof=" + cfg_.aof_path + ")");
+                            " (aof=" + cfg_.aof_path + ")");
     loop_.run();
 }
 

@@ -1,6 +1,6 @@
 # 🚀 NovaCache
 
-Redis-like in-memory key-value store in C++17 with epoll, RESP protocol, AOF persistence, pub/sub, TTL, and LRU eviction.
+Redis-like in-memory key-value store in C++17 with epoll, RESP protocol, AOF persistence, pub/sub, and TTL expiry.
 
 ## 🏃 How to Run
 
@@ -27,7 +27,7 @@ make
 - 📡 RESP Protocol (redis-cli compatible)
 - 💾 AOF Persistence (fflush per write + periodic fsync)
 - 🔄 Pub/Sub (real-time messaging)
-- ⏱️ TTL & LRU (key expiry + O(1) eviction)
+- ⏱️ TTL deadlines checked on key access
 - 🔐 Multiple Types (Strings, Lists, Hashes)
 - 🔒 Zero Mutexes (single-threaded, lock-free)
 
@@ -63,7 +63,7 @@ docker compose up -d novacache              # Recovery test
 
 - **event_loop.hpp** — epoll wrapper + callbacks
 - **resp.hpp** — RESP protocol parser
-- **store.hpp** — key-value store + TTL + LRU
+- **store.hpp** — key-value store + TTL
 - **pubsub.hpp** — pub/sub subscriptions
 - **aof.hpp** — append-only persistence + replay
 - **commands.hpp** — command dispatch table
@@ -89,7 +89,7 @@ NovaCache/
 │   ├── event_loop.hpp     epoll wrapper: fd readiness callbacks + timers
 │   ├── resp.hpp             RESP protocol: incremental parser + reply encoders
 │   ├── value.hpp               the string/list/hash tagged union + WrongTypeError
-│   ├── store.hpp                  the key space: types, TTL, LRU eviction
+│   ├── store.hpp                  the key space: types, TTL
 │   ├── pubsub.hpp                    channel subscriptions + publish fan-out
 │   ├── aof.hpp                          durable command log + startup replay
 │   ├── commands.hpp                        command table -> Store/PubSub calls
@@ -97,7 +97,7 @@ NovaCache/
 ├── src/                  .cpp implementations, plus main.cpp
 ├── client/cli.cpp        a small RESP client (one-shot or interactive REPL)
 ├── tests/
-│   ├── test_store.cpp     TTL expiry, LRU eviction, all three data types
+│   ├── test_store.cpp     TTL expiry, all three data types
 │   ├── test_resp.cpp        parser correctness under worst-case byte-by-byte feeding
 │   └── test_aof.cpp           write/flush/replay + a simulated torn-write crash
 ├── scripts/e2e_test.sh   full live run: real server, real sockets, real SIGKILL
@@ -176,13 +176,6 @@ nothing at all, so partial data just waits for the next `feed()`
 without corrupting state. `tests/test_resp.cpp` proves this by
 feeding a command one byte at a time.
 
-**Why LRU by key count instead of measured memory?** Simplicity —
-sizing a string vs. a list vs. a hash accurately would need real
-memory accounting per type. A key-count cap is an honest
-simplification, not a hidden one: it's called out in `store.hpp` and
-worth naming unprompted if asked "what would you change for
-production."
-
 ---
 
 ## Scope and limitations
@@ -190,8 +183,7 @@ production."
 - **No Redis data types beyond string/list/hash** — no sets, sorted
   sets, streams, or bitmaps. The three implemented are enough to show
   multi-type dispatch without the project ballooning.
-- **No memory-accurate eviction** — capacity is enforced by key
-  count, not bytes (see above).
+- **Capacity** — live keys remain in memory until deleted. Expired keys are reclaimed on access. Configure an external memory limit when deploying.
 - **No clustering/replication** — this is intentionally the
   single-node counterpart to QuorumKV, not a competitor to it.
 - **No AUTH/ACLs, no TLS** — plaintext RESP only.

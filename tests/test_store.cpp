@@ -52,23 +52,6 @@ void test_ttl_and_lazy_expiry() {
     CHECK(!s.ttl_ms("k").has_value());  // key is gone entirely now
 }
 
-void test_active_expire_cycle() {
-    std::cout << "test_active_expire_cycle\n";
-    Store s;
-    for (int i = 0; i < 5; i++) {
-        s.set("exp" + std::to_string(i), "v");
-        s.expire("exp" + std::to_string(i), 20);
-    }
-    s.set("permanent", "v"); // no TTL — must survive the sweep
-    CHECK(s.key_count() == 6);
-
-    std::this_thread::sleep_for(std::chrono::milliseconds(40));
-    size_t reaped = s.active_expire_cycle(100);
-    CHECK(reaped == 5);
-    CHECK(s.key_count() == 1);
-    CHECK(s.exists("permanent"));
-}
-
 void test_wrong_type() {
     std::cout << "test_wrong_type\n";
     Store s;
@@ -118,33 +101,22 @@ void test_hash_ops() {
     CHECK(!s.exists("h")); // emptied hash deletes the key, like an emptied list
 }
 
-void test_lru_eviction() {
-    std::cout << "test_lru_eviction\n";
-    Store s(/*max_keys=*/3);
-    s.set("a", "1");
-    s.set("b", "2");
-    s.set("c", "3");
-    CHECK(s.key_count() == 3);
-
-    s.get("a"); // touch a — b is now the least-recently-used
-    s.set("d", "4"); // over capacity — must evict the LRU entry (b)
-
-    CHECK(s.key_count() == 3);
-    CHECK(s.exists("a"));
-    CHECK(!s.exists("b")); // evicted
-    CHECK(s.exists("c"));
-    CHECK(s.exists("d"));
+void test_unexpired_keys_survive_insertions() {
+    Store s;
+    s.set("first", "keep");
+    for (int i = 0; i < 100000; ++i) s.set(std::to_string(i), "v");
+    CHECK(s.key_count() == 100001);
+    CHECK(s.get("first") == "keep");
 }
 
 int main() {
     test_string_ops();
     test_incr();
     test_ttl_and_lazy_expiry();
-    test_active_expire_cycle();
     test_wrong_type();
     test_list_ops();
     test_hash_ops();
-    test_lru_eviction();
+    test_unexpired_keys_survive_insertions();
 
     if (g_failures == 0) { std::cout << "ALL STORE TESTS PASSED\n"; return 0; }
     std::cout << g_failures << " CHECK(S) FAILED\n";
