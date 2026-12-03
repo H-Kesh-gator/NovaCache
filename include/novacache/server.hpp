@@ -18,6 +18,8 @@
 namespace nc {
 
 struct ServerConfig {
+    std::string primary_host;
+    int primary_port = 6379;
     int port = 6390;
     std::string aof_path = "./data/novacache.aof";
     int64_t aof_flush_interval_ms = 200;      // fsync interval — bounds data loss on power failure
@@ -31,7 +33,12 @@ public:
 
 private:
     struct Connection {
-        int fd;
+        int fd = -1;
+        bool transaction = false;
+        std::vector<std::vector<std::string>> queued;
+        long long last_write = 0;
+        long long wait_count = -1;
+        long long deadline = 0;
         RespParser parser;
         std::string write_buf;
     };
@@ -43,6 +50,17 @@ private:
     Aof aof_;
     std::unordered_map<int, Connection> conns_;
 
+    int upstream_ = -1;
+    long long offset_ = 0;
+    std::string repl_id_;
+    std::unordered_map<int, long long> replicas_;
+    void connect_primary();
+    void drain_commands(int fd);
+    void handle(int fd, const std::vector<std::string>& args, size_t wire_size);
+    std::string execute(int fd, const std::vector<std::string>& args);
+    void propagate(const std::string& frame);
+    long long acknowledged(long long offset) const;
+    void finish_waits();
     void replay_aof();
     void on_accept(int listen_fd);
     void on_readable(int fd);

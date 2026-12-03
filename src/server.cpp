@@ -12,16 +12,11 @@
 #include <cctype>
 #include <stdexcept>
 #include <sstream>
+#include <random>
 
 namespace nc {
 
 namespace {
-std::string upper(const std::string& s) {
-    std::string r = s;
-    std::transform(r.begin(), r.end(), r.begin(), [](unsigned char c) { return std::toupper(c); });
-    return r;
-}
-
 int make_listen_socket(int port) {
     int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
     if (fd < 0) throw std::runtime_error("socket() failed");
@@ -54,7 +49,11 @@ void Server::replay_aof() {
 }
 
 void Server::run() {
-    replay_aof();
+    std::random_device random;
+    for (int i = 0; i < 40; ++i) repl_id_ += "0123456789abcdef"[random() % 16];
+    if (cfg_.primary_host.empty()) replay_aof();
+    else connect_primary();
+    loop_.add_periodic_timer(10, [this] { finish_waits(); });
 
     int listen_fd = make_listen_socket(cfg_.port);
     loop_.add_fd(listen_fd, [this, listen_fd] { on_accept(listen_fd); }, nullptr);
@@ -74,7 +73,7 @@ void Server::on_accept(int listen_fd) {
         if (fd < 0) break; // EAGAIN — no more pending connections right now
         int one = 1;
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-        conns_.emplace(fd, Connection{fd, RespParser{}, std::string{}});
+        conns_.try_emplace(fd).first->second.fd = fd;
         loop_.add_fd(fd, [this, fd] { on_readable(fd); }, [this, fd] { on_writable(fd); });
     }
 }
@@ -95,29 +94,8 @@ void Server::on_readable(int fd) {
         Connection& conn = it->second;
         conn.parser.feed(buf, static_cast<size_t>(n));
 
-        while (true) {
-            std::vector<std::string> args;
-            if (!conn.parser.try_parse_command(args)) {
-                if (conn.parser.has_error()) {
-                    queue_write(fd, resp_error("Protocol error: " + conn.parser.error_message()));
-                    close_conn(fd);
-                    return;
-                }
-                break; // incomplete command — wait for more bytes
-            }
-            if (args.empty()) continue; // a well-formed no-op array
-
-            bool should_close = false;
-            CommandContext ctx{store_, pubsub_, fd, [this](int f, const std::string& b) { queue_write(f, b); }};
-            std::string reply = dispatch_command(args, ctx, should_close);
-            queue_write(fd, reply);
-
-            std::string cmd = upper(args[0]);
-            if (is_write_command(cmd)) aof_.append_command(args);
-
-            if (should_close) { close_conn(fd); return; }
-        }
-
+        drain_commands(fd);
+        if (!conns_.count(fd)) return;
         if (static_cast<size_t>(n) < sizeof(buf)) break; // short read — socket is drained for now
     }
 }
@@ -128,7 +106,7 @@ void Server::on_writable(int fd) {
     Connection& conn = it->second;
     if (conn.write_buf.empty()) { loop_.set_interest(fd, true, false); return; }
 
-    ssize_t n = ::send(fd, conn.write_buf.data(), conn.write_buf.size(), 0);
+    ssize_t n = ::send(fd, conn.write_buf.data(), conn.write_buf.size(), MSG_NOSIGNAL);
     if (n > 0) conn.write_buf.erase(0, static_cast<size_t>(n));
     else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) { close_conn(fd); return; }
 
@@ -148,7 +126,7 @@ void Server::queue_write(int fd, const std::string& bytes) {
         // Opportunistic immediate send: most replies are small enough
         // to leave straight away, so this avoids paying a whole extra
         // epoll round-trip for the common case.
-        ssize_t n = ::send(fd, conn.write_buf.data(), conn.write_buf.size(), 0);
+        ssize_t n = ::send(fd, conn.write_buf.data(), conn.write_buf.size(), MSG_NOSIGNAL);
         if (n > 0) conn.write_buf.erase(0, static_cast<size_t>(n));
         else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) { close_conn(fd); return; }
     }
@@ -156,6 +134,8 @@ void Server::queue_write(int fd, const std::string& bytes) {
 }
 
 void Server::close_conn(int fd) {
+    replicas_.erase(fd);
+    if (fd == upstream_) { upstream_ = -1; loop_.stop(); }
     pubsub_.unsubscribe_all(fd);
     loop_.remove_fd(fd);
     ::close(fd);

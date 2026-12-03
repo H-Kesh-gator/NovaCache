@@ -9,7 +9,7 @@ CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -Iinclude
 LDFLAGS  :=
 
 SERVER_SRCS := src/main.cpp src/server.cpp src/event_loop.cpp src/resp.cpp \
-               src/store.cpp src/pubsub.cpp src/aof.cpp src/commands.cpp
+               src/store.cpp src/pubsub.cpp src/aof.cpp src/commands.cpp src/replication.cpp
 CLI_SRCS    := client/cli.cpp
 
 BIN_DIR := bin

@@ -1,0 +1,44 @@
+{{- range $role := list "primary" "replica" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $.Release.Name }}-{{ $role }}
+spec:
+  selector:
+    app: {{ $.Release.Name }}-{{ $role }}
+  ports:
+    - port: {{ $.Values.port }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $.Release.Name }}-{{ $role }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ $.Release.Name }}-{{ $role }}
+  template:
+    metadata:
+      labels:
+        app: {{ $.Release.Name }}-{{ $role }}
+    spec:
+      containers:
+        - name: server
+          image: {{ $.Values.image | quote }}
+          imagePullPolicy: {{ $.Values.pullPolicy }}
+          args:
+            - --port
+            - {{ $.Values.port | quote }}
+            {{- if eq $role "replica" }}
+            - --replicaof
+            - {{ $.Release.Name }}-primary
+            - {{ $.Values.port | quote }}
+            {{- end }}
+          readinessProbe:
+            tcpSocket:
+              port: {{ $.Values.port }}
+{{- end }}

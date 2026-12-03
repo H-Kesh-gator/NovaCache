@@ -2,6 +2,50 @@
 
 Redis-like in-memory key-value store in C++17 with epoll, RESP protocol, AOF persistence, pub/sub, and TTL expiry.
 
+## Primary and replica walkthrough
+
+This C++17 implementation follows the Redis server, transaction, replication and
+deployment exercises in [Chaitanya Sharma’s tutorial](https://dev.azure.com/ChaitanyaDSharma/Codecrafters/_git/codecrafters-redis-java-yt).
+
+Build from source and start these processes in separate terminals:
+
+```sh
+make -B -j2 all test
+./bin/novacache_server --port 6379 --aof /tmp/novacache-primary.aof
+./bin/novacache_server --port 6380 --replicaof 127.0.0.1 6379 --aof /tmp/novacache-replica.aof
+```
+
+In one interactive primary connection, send `MULTI`, `SET counter 10`,
+`INCR counter` and `EXEC`. The two replies are returned together.
+`DISCARD` drops that connection’s queue. Use `WAIT 1 1000` on the same
+connection, then `GET counter` on the replica. `INFO replication` reports its
+role, replication ID and byte offset. Run `python3 tests/test_replication.py`
+for the two-process integration test.
+
+The startup handshake uses PING, REPLCONF and PSYNC. FULLRESYNC sends an
+empty RDB. A newly joined replica receives subsequent writes only; old keys
+are not backfilled. A disconnected replica exits and must restart. WAIT counts
+applied stream offsets; an acknowledgement is not a disk durability guarantee.
+Transaction queues run without interleaving on the primary. The AOF and replica
+stream record individual successful writes, so a crash can interrupt a batch.
+
+### Containers, kind and Helm
+
+```sh
+docker compose up --build
+# Or deploy both roles to a local Kubernetes cluster:
+kind create cluster --name novacache
+docker build -f docker/Dockerfile -t novacache:local .
+kind load docker-image novacache:local --name novacache
+helm upgrade --install demo deploy/chart --wait
+kubectl port-forward svc/demo-primary 6379:6379
+```
+
+The chart creates a Deployment and Service for each role. Its storage is ephemeral.
+Azure Pipelines runs the C++ build and tests and builds the image. For registry
+publishing, configure a Docker registry service connection and set
+`publishImage=true`, `registryServiceConnection`, and `imageRepository`.
+
 ## 🏃 How to Run
 
 **Prerequisites:** Linux, g++, make
@@ -184,11 +228,9 @@ feeding a command one byte at a time.
   sets, streams, or bitmaps. The three implemented are enough to show
   multi-type dispatch without the project ballooning.
 - **Capacity** — live keys remain in memory until deleted. Expired keys are reclaimed on access. Configure an external memory limit when deploying.
-- **No clustering/replication** — this is intentionally the
-  single-node counterpart to QuorumKV, not a competitor to it.
+- **Replication scope** — one primary, independent read-only replicas, and no automatic failover.
 - **No AUTH/ACLs, no TLS** — plaintext RESP only.
-- **No Lua scripting, no transactions (MULTI/EXEC)** — real Redis's
-  biggest feature surface beyond what's here.
+- **Transaction scope** — per-client queues for data commands; WATCH and Lua scripting are outside the implementation.
 - **List/range operations are O(n)** — `lrange`/`lpush`/`rpush` walk
   a `std::deque`, not a skip-list-backed structure; fine at the
   scale this project targets, not what a production list type would use.

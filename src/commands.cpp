@@ -39,6 +39,7 @@ std::string cmd_set(const std::vector<std::string>& a, CommandContext& ctx) {
         long long num;
         try { num = std::stoll(a[4]); } catch (...) { return resp_error("value is not an integer or out of range"); }
         if (opt == "EX") expire_at = now_ms() + num * 1000;
+        else if (opt == "PXAT") expire_at = now_ms() + (num - wall_ms());
         else if (opt == "PX") expire_at = now_ms() + num;
         else return resp_error("syntax error");
     }
@@ -83,6 +84,10 @@ std::string cmd_expire(const std::vector<std::string>& a, CommandContext& ctx) {
     if (a.size() != 3) return arity_error("expire");
     long long secs;
     try { secs = std::stoll(a[2]); } catch (...) { return resp_error("value is not an integer or out of range"); }
+    if (to_upper(a[0]) == "PEXPIREAT") {
+        if (secs <= wall_ms()) return resp_integer(ctx.store.del(a[1]) ? 1 : 0);
+        return resp_integer(ctx.store.expire(a[1], secs - wall_ms()) ? 1 : 0);
+    }
     return resp_integer(ctx.store.expire(a[1], secs * 1000) ? 1 : 0);
 }
 std::string cmd_ttl(const std::vector<std::string>& a, CommandContext& ctx) {
@@ -200,7 +205,7 @@ const std::unordered_map<std::string, Handler>& command_table() {
         {"INCRBY", [](const std::vector<std::string>& a, CommandContext& c) { return cmd_incrby(a, c, 1); }},
         {"DECRBY", [](const std::vector<std::string>& a, CommandContext& c) { return cmd_incrby(a, c, -1); }},
         {"DEL", cmd_del}, {"EXISTS", cmd_exists},
-        {"EXPIRE", cmd_expire}, {"TTL", cmd_ttl}, {"TYPE", cmd_type}, {"DBSIZE", cmd_dbsize},
+        {"EXPIRE", cmd_expire}, {"PEXPIREAT", cmd_expire}, {"TTL", cmd_ttl}, {"TYPE", cmd_type}, {"DBSIZE", cmd_dbsize},
         {"LPUSH", cmd_lpush}, {"RPUSH", cmd_rpush}, {"LPOP", cmd_lpop}, {"RPOP", cmd_rpop},
         {"LRANGE", cmd_lrange}, {"LLEN", cmd_llen},
         {"HSET", cmd_hset}, {"HGET", cmd_hget}, {"HDEL", cmd_hdel}, {"HGETALL", cmd_hgetall},
@@ -211,7 +216,7 @@ const std::unordered_map<std::string, Handler>& command_table() {
 
 const std::unordered_set<std::string>& write_commands() {
     static const std::unordered_set<std::string> s = {
-        "SET", "DEL", "EXPIRE", "INCR", "DECR", "INCRBY", "DECRBY",
+        "SET", "DEL", "EXPIRE", "PEXPIREAT", "INCR", "DECR", "INCRBY", "DECRBY",
         "LPUSH", "RPUSH", "LPOP", "RPOP", "HSET", "HDEL",
     };
     return s;

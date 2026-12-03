@@ -15,6 +15,11 @@ inline long long now_ms() {
     return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
+inline long long wall_ms() {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+
 enum class LogLevel { DEBUG, INFO, WARN, ERROR };
 
 inline void log(LogLevel lvl, const std::string& msg) {

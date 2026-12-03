@@ -18,7 +18,9 @@ std::string trim(const std::string& s) {
 int main(int argc, char** argv) {
     nc::ServerConfig cfg;
 
-    if (argc >= 2) {
+    int i = 1;
+    if (argc >= 2 && argv[1][0] != '-') {
+        ++i;
         std::ifstream in(argv[1]);
         if (!in.is_open()) {
             std::cerr << "warning: could not open config file " << argv[1] << ", using defaults\n";
@@ -39,6 +41,17 @@ int main(int argc, char** argv) {
     }
 
     try {
+        while (i < argc) {
+            std::string option = argv[i++];
+            if (option == "--port" && i < argc) cfg.port = std::stoi(argv[i++]);
+            else if (option == "--aof" && i < argc) cfg.aof_path = argv[i++];
+            else if (option == "--replicaof" && i + 1 < argc) {
+                cfg.primary_host = argv[i++];
+                cfg.primary_port = std::stoi(argv[i++]);
+            } else throw std::invalid_argument("expected --port N, --aof PATH or --replicaof HOST PORT");
+        }
+        if (cfg.port < 1 || cfg.port > 65535 || cfg.primary_port < 1 || cfg.primary_port > 65535)
+            throw std::invalid_argument("port outside valid range");
         nc::Server server(cfg);
         server.run();
     } catch (const std::exception& ex) {

@@ -1,0 +1,20 @@
+trigger:
+  - main
+pool:
+  vmImage: ubuntu-latest
+variables:
+  imageRepository: novacache
+steps:
+  - bash: make -B -j2 all test && python3 tests/test_replication.py
+    displayName: Build and test the C++ server
+  - bash: docker build -f docker/Dockerfile -t novacache:ci .
+    displayName: Build the container
+  - task: Docker@2
+    condition: and(succeeded(), eq(variables['publishImage'], 'true'))
+    inputs:
+      command: buildAndPush
+      containerRegistry: $(registryServiceConnection)
+      repository: $(imageRepository)
+      Dockerfile: docker/Dockerfile
+      buildContext: .
+      tags: $(Build.BuildId)

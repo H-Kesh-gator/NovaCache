@@ -1,0 +1,5 @@
+apiVersion: v2
+name: novacache
+description: A primary and a read-only replica for the NovaCache tutorial
+type: application
+version: 0.1.0
