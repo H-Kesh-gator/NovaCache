@@ -2,7 +2,7 @@
 // server.hpp — the glue layer. Owns the listening socket, one
 // Connection per client (non-blocking fd + incremental RESP parser +
 // outbound byte buffer), and the periodic maintenance timers (AOF
-// fsync, active expiry). Nothing here does its own I/O synchronously
+// fsync). Nothing here does its own I/O synchronously
 // past a single non-blocking syscall — everything routes through
 // EventLoop's callbacks.
 
@@ -19,11 +19,9 @@ namespace nc {
 
 struct ServerConfig {
     int port = 6390;
-    size_t max_keys = 100000;
     std::string aof_path = "./data/novacache.aof";
     int64_t aof_flush_interval_ms = 200;      // fsync interval — bounds data loss on power failure
                                                 // (a mere process crash loses nothing; see aof.hpp)
-    int64_t active_expire_interval_ms = 100;  // how often to sweep for expired keys
 };
 
 class Server {

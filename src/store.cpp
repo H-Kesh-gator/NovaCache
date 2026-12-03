@@ -5,8 +5,6 @@
 
 namespace nc {
 
-Store::Store(size_t max_keys) : max_keys_(max_keys) {}
-
 // ---------------------------------------------------------------------
 // internals
 // ---------------------------------------------------------------------
@@ -18,7 +16,6 @@ Store::Entry* Store::find_live(const std::string& key) {
         erase_key(key);
         return nullptr;
     }
-    touch_lru(key, it->second);
     return &it->second;
 }
 
@@ -29,37 +26,16 @@ Store::Entry& Store::get_or_create(const std::string& key, ValueType type) {
         it = map_.end();
     }
     if (it == map_.end()) {
-        Entry e;
-        e.type = type;
-        auto [ins_it, ok] = map_.emplace(key, std::move(e));
-        (void)ok;
-        lru_order_.push_front(key);
-        ins_it->second.lru_it = lru_order_.begin();
-        evict_if_over_capacity();
-        return ins_it->second;
+        Entry& entry = map_.try_emplace(key).first->second;
+        entry.type = type;
+        return entry;
     }
     if (it->second.type != type) throw WrongTypeError(it->second.type);
-    touch_lru(key, it->second);
     return it->second;
 }
 
-void Store::touch_lru(const std::string& key, Entry& e) {
-    lru_order_.erase(e.lru_it);
-    lru_order_.push_front(key);
-    e.lru_it = lru_order_.begin();
-}
-
-void Store::evict_if_over_capacity() {
-    while (map_.size() > max_keys_ && !lru_order_.empty()) {
-        erase_key(lru_order_.back());
-    }
-}
-
 void Store::erase_key(const std::string& key) {
-    auto it = map_.find(key);
-    if (it == map_.end()) return;
-    lru_order_.erase(it->second.lru_it);
-    map_.erase(it);
+    map_.erase(key);
 }
 
 // ---------------------------------------------------------------------
@@ -67,23 +43,10 @@ void Store::erase_key(const std::string& key) {
 // ---------------------------------------------------------------------
 
 void Store::set(const std::string& key, const std::string& val, std::optional<int64_t> expire_at_ms) {
-    auto it = map_.find(key);
-    if (it != map_.end()) {
-        // SET always overwrites, including changing an existing key's
-        // type — unlike every other command here, it never throws
-        // WrongTypeError.
-        lru_order_.erase(it->second.lru_it);
-        map_.erase(it);
-    }
-    Entry e;
-    e.type = ValueType::STRING;
-    e.str = val;
-    e.expire_at_ms = expire_at_ms;
-    auto [ins_it, ok] = map_.emplace(key, std::move(e));
-    (void)ok;
-    lru_order_.push_front(key);
-    ins_it->second.lru_it = lru_order_.begin();
-    evict_if_over_capacity();
+    Entry entry;
+    entry.str = val;
+    entry.expire_at_ms = expire_at_ms;
+    map_.insert_or_assign(key, std::move(entry));
 }
 
 std::optional<std::string> Store::get(const std::string& key) {
@@ -249,23 +212,6 @@ std::vector<std::pair<std::string, std::string>> Store::hgetall(const std::strin
     result.reserve(e->hash.size());
     for (auto& [f, v] : e->hash) result.emplace_back(f, v);
     return result;
-}
-
-// ---------------------------------------------------------------------
-// maintenance
-// ---------------------------------------------------------------------
-
-size_t Store::active_expire_cycle(int max_samples) {
-    int64_t t = now_ms();
-    std::vector<std::string> to_expire;
-    int checked = 0;
-    for (auto& [key, entry] : map_) {
-        if (checked >= max_samples) break;
-        checked++;
-        if (entry.expire_at_ms && *entry.expire_at_ms <= t) to_expire.push_back(key);
-    }
-    for (auto& k : to_expire) erase_key(k);
-    return to_expire.size();
 }
 
 } // namespace nc
