@@ -1,6 +1,6 @@
 # 🚀 NovaCache
 
-Redis-like in-memory key-value store in C++17 with epoll, RESP protocol, AOF persistence, pub/sub, TTL, and LRU eviction.
+Redis-like in-memory key-value store in C++17 with epoll, RESP protocol, AOF persistence, pub/sub, TTL, and LFU eviction.
 
 ## 🏃 How to Run
 
@@ -27,7 +27,7 @@ make
 - 📡 RESP Protocol (redis-cli compatible)
 - 💾 AOF Persistence (fflush per write + periodic fsync)
 - 🔄 Pub/Sub (real-time messaging)
-- ⏱️ TTL & LRU (key expiry + O(1) eviction)
+- ⏱️ TTL & LFU (key expiry + O(1) eviction)
 - 🔐 Multiple Types (Strings, Lists, Hashes)
 - 🔒 Zero Mutexes (single-threaded, lock-free)
 
@@ -63,7 +63,7 @@ docker compose up -d novacache              # Recovery test
 
 - **event_loop.hpp** — epoll wrapper + callbacks
 - **resp.hpp** — RESP protocol parser
-- **store.hpp** — key-value store + TTL + LRU
+- **store.hpp** — key-value store + TTL + LFU
 - **pubsub.hpp** — pub/sub subscriptions
 - **aof.hpp** — append-only persistence + replay
 - **commands.hpp** — command dispatch table
@@ -89,7 +89,7 @@ NovaCache/
 │   ├── event_loop.hpp     epoll wrapper: fd readiness callbacks + timers
 │   ├── resp.hpp             RESP protocol: incremental parser + reply encoders
 │   ├── value.hpp               the string/list/hash tagged union + WrongTypeError
-│   ├── store.hpp                  the key space: types, TTL, LRU eviction
+│   ├── store.hpp                  the key space: types, TTL, LFU eviction
 │   ├── pubsub.hpp                    channel subscriptions + publish fan-out
 │   ├── aof.hpp                          durable command log + startup replay
 │   ├── commands.hpp                        command table -> Store/PubSub calls
@@ -97,7 +97,7 @@ NovaCache/
 ├── src/                  .cpp implementations, plus main.cpp
 ├── client/cli.cpp        a small RESP client (one-shot or interactive REPL)
 ├── tests/
-│   ├── test_store.cpp     TTL expiry, LRU eviction, all three data types
+│   ├── test_store.cpp     TTL expiry, LFU eviction, all three data types
 │   ├── test_resp.cpp        parser correctness under worst-case byte-by-byte feeding
 │   └── test_aof.cpp           write/flush/replay + a simulated torn-write crash
 ├── scripts/e2e_test.sh   full live run: real server, real sockets, real SIGKILL
@@ -176,7 +176,12 @@ nothing at all, so partial data just waits for the next `feed()`
 without corrupting state. `tests/test_resp.cpp` proves this by
 feeding a command one byte at a time.
 
-**Why LRU by key count instead of measured memory?** Simplicity —
+New keys start at frequency one. Accesses promote keys into the next frequency bucket.
+At capacity, insertion evicts the oldest key in the lowest-frequency bucket.
+Frequency counts are in memory. AOF replay rebuilds them from writes, so historical
+read frequency and eviction choices may differ after a restart.
+
+**Why LFU by key count instead of measured memory?** Simplicity —
 sizing a string vs. a list vs. a hash accurately would need real
 memory accounting per type. A key-count cap is an honest
 simplification, not a hidden one: it's called out in `store.hpp` and

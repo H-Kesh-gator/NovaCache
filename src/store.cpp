@@ -1,11 +1,15 @@
 #include "novacache/store.hpp"
 #include "novacache/util.hpp"
 #include <algorithm>
+#include <iterator>
+#include <limits>
 #include <stdexcept>
 
 namespace nc {
 
-Store::Store(size_t max_keys) : max_keys_(max_keys) {}
+Store::Store(size_t max_keys) : max_keys_(max_keys) {
+    if (max_keys == 0) throw std::invalid_argument("max_keys must be positive");
+}
 
 // ---------------------------------------------------------------------
 // internals
@@ -18,7 +22,7 @@ Store::Entry* Store::find_live(const std::string& key) {
         erase_key(key);
         return nullptr;
     }
-    touch_lru(key, it->second);
+    touch(it->second);
     return &it->second;
 }
 
@@ -29,36 +33,47 @@ Store::Entry& Store::get_or_create(const std::string& key, ValueType type) {
         it = map_.end();
     }
     if (it == map_.end()) {
-        Entry e;
-        e.type = type;
-        auto [ins_it, ok] = map_.emplace(key, std::move(e));
-        (void)ok;
-        lru_order_.push_front(key);
-        ins_it->second.lru_it = lru_order_.begin();
-        evict_if_over_capacity();
-        return ins_it->second;
+        return insert_new(key, type);
     }
     if (it->second.type != type) throw WrongTypeError(it->second.type);
-    touch_lru(key, it->second);
+    touch(it->second);
     return it->second;
 }
 
-void Store::touch_lru(const std::string& key, Entry& e) {
-    lru_order_.erase(e.lru_it);
-    lru_order_.push_front(key);
-    e.lru_it = lru_order_.begin();
+Store::Entry& Store::insert_new(const std::string& key, ValueType type) {
+    if (map_.size() == max_keys_) erase_key(frequencies_.front().keys.back());
+    if (frequencies_.empty() || frequencies_.front().count != 1)
+        frequencies_.push_front({1, {}});
+
+    auto bucket = frequencies_.begin();
+    bucket->keys.push_front(key);
+    Entry& entry = map_.try_emplace(key).first->second;
+    entry.type = type;
+    entry.bucket = bucket;
+    entry.position = bucket->keys.begin();
+    return entry;
 }
 
-void Store::evict_if_over_capacity() {
-    while (map_.size() > max_keys_ && !lru_order_.empty()) {
-        erase_key(lru_order_.back());
+void Store::touch(Entry& entry) {
+    auto current = entry.bucket;
+    if (current->count == std::numeric_limits<uint64_t>::max()) {
+        current->keys.splice(current->keys.begin(), current->keys, entry.position);
+        return;
     }
+    auto next = std::next(current);
+    if (next == frequencies_.end() || next->count != current->count + 1)
+        next = frequencies_.insert(next, {current->count + 1, {}});
+    next->keys.splice(next->keys.begin(), current->keys, entry.position);
+    entry.bucket = next;
+    if (current->keys.empty()) frequencies_.erase(current);
 }
 
 void Store::erase_key(const std::string& key) {
     auto it = map_.find(key);
     if (it == map_.end()) return;
-    lru_order_.erase(it->second.lru_it);
+    auto bucket = it->second.bucket;
+    bucket->keys.erase(it->second.position);
+    if (bucket->keys.empty()) frequencies_.erase(bucket);
     map_.erase(it);
 }
 
@@ -67,23 +82,13 @@ void Store::erase_key(const std::string& key) {
 // ---------------------------------------------------------------------
 
 void Store::set(const std::string& key, const std::string& val, std::optional<int64_t> expire_at_ms) {
-    auto it = map_.find(key);
-    if (it != map_.end()) {
-        // SET always overwrites, including changing an existing key's
-        // type — unlike every other command here, it never throws
-        // WrongTypeError.
-        lru_order_.erase(it->second.lru_it);
-        map_.erase(it);
-    }
-    Entry e;
-    e.type = ValueType::STRING;
-    e.str = val;
-    e.expire_at_ms = expire_at_ms;
-    auto [ins_it, ok] = map_.emplace(key, std::move(e));
-    (void)ok;
-    lru_order_.push_front(key);
-    ins_it->second.lru_it = lru_order_.begin();
-    evict_if_over_capacity();
+    Entry* entry = find_live(key);
+    if (!entry) entry = &insert_new(key, ValueType::STRING);
+    entry->type = ValueType::STRING;
+    entry->list.clear();
+    entry->hash.clear();
+    entry->str = val;
+    entry->expire_at_ms = expire_at_ms;
 }
 
 std::optional<std::string> Store::get(const std::string& key) {
@@ -96,7 +101,6 @@ std::optional<std::string> Store::get(const std::string& key) {
 long long Store::incr_by(const std::string& key, long long delta) {
     Entry* e = find_live(key);
     long long cur = 0;
-    std::optional<int64_t> existing_ttl;
     if (e) {
         if (e->type != ValueType::STRING) throw WrongTypeError(e->type);
         try {
@@ -106,10 +110,10 @@ long long Store::incr_by(const std::string& key, long long delta) {
         } catch (...) {
             throw std::invalid_argument("value is not an integer or out of range");
         }
-        existing_ttl = e->expire_at_ms; // INCR preserves an existing TTL, same as real Redis
     }
     long long updated = cur + delta;
-    set(key, std::to_string(updated), existing_ttl);
+    if (!e) e = &insert_new(key, ValueType::STRING);
+    e->str = std::to_string(updated);
     return updated;
 }
 

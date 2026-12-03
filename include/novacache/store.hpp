@@ -14,15 +14,9 @@
 //     any that have expired, so memory used by keys nobody ever
 //     touches again still gets reclaimed.
 //
-// Eviction: an intrusive LRU list (std::list<key> + an iterator
-// cached on each entry) gives O(1) "mark as most-recently-used" on
-// every access, so eviction just pops from the back of the list —
-// no scanning, no sampling, unlike Redis's real approximated-LRU
-// (which samples a few random keys rather than keeping an exact
-// list, to avoid the list's own bookkeeping cost at very large
-// scale). Capacity is enforced by KEY COUNT here, not measured
-// bytes — a documented simplification; real memory accounting would
-// need to size every string/list/hash payload.
+// LFU by key count: buckets are ordered by frequency, and each bucket
+// keeps its keys in access order. The oldest key in the first bucket
+// is the victim. Promotion only needs the immediately adjacent bucket.
 
 #include <string>
 #include <vector>
@@ -71,28 +65,34 @@ public:
     size_t key_count() const { return map_.size(); }
 
 private:
+    struct FrequencyBucket {
+        uint64_t count;
+        std::list<std::string> keys; // newest first
+    };
+
     struct Entry {
         ValueType type = ValueType::STRING;
         std::string str;
         std::deque<std::string> list;
         std::unordered_map<std::string, std::string> hash;
         std::optional<int64_t> expire_at_ms;
-        std::list<std::string>::iterator lru_it;
+        std::list<FrequencyBucket>::iterator bucket;
+        std::list<std::string>::iterator position;
     };
 
     std::unordered_map<std::string, Entry> map_;
-    std::list<std::string> lru_order_; // front = most recently used, back = least
+    std::list<FrequencyBucket> frequencies_;
     size_t max_keys_;
 
     // Returns the live entry for `key`, lazily deleting (and
-    // returning nullptr for) one that's expired. Touches LRU order
+    // returning nullptr for) one that's expired. Increments frequency
     // on every successful lookup.
     Entry* find_live(const std::string& key);
     // Returns the entry for `key`, creating a fresh one of `type` if
     // absent. Throws WrongTypeError if it exists as a different type.
     Entry& get_or_create(const std::string& key, ValueType type);
-    void touch_lru(const std::string& key, Entry& e);
-    void evict_if_over_capacity();
+    void touch(Entry& entry);
+    Entry& insert_new(const std::string& key, ValueType type);
     void erase_key(const std::string& key);
 };
 

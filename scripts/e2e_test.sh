@@ -103,10 +103,12 @@ fi
 
 echo
 echo "== concurrency: 50 clients hitting the single event-loop thread at once =="
+client_pids=()
 for i in $(seq 1 50); do
     cli SET "concurrent:$i" "value-$i" > /dev/null &
+    client_pids+=("$!")
 done
-wait
+wait "${client_pids[@]}"
 OK_COUNT=0
 for i in $(seq 1 50); do
     v=$(cli GET "concurrent:$i")

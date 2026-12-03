@@ -118,22 +118,37 @@ void test_hash_ops() {
     CHECK(!s.exists("h")); // emptied hash deletes the key, like an emptied list
 }
 
-void test_lru_eviction() {
-    std::cout << "test_lru_eviction\n";
+void test_lfu_eviction() {
+    std::cout << "test_lfu_eviction\n";
     Store s(/*max_keys=*/3);
     s.set("a", "1");
     s.set("b", "2");
     s.set("c", "3");
     CHECK(s.key_count() == 3);
 
-    s.get("a"); // touch a — b is now the least-recently-used
-    s.set("d", "4"); // over capacity — must evict the LRU entry (b)
+    s.get("a"); // a becomes hot; b and c tie, so the older b loses
+    s.set("d", "4"); // over capacity — must evict b
 
     CHECK(s.key_count() == 3);
     CHECK(s.exists("a"));
     CHECK(!s.exists("b")); // evicted
     CHECK(s.exists("c"));
     CHECK(s.exists("d"));
+    Store mixed(2);
+    mixed.lpush("hot", {"keep"});
+    mixed.llen("hot");
+    mixed.llen("hot");
+    mixed.hset("recent", "f", "1");
+    mixed.hget("recent", "f");
+    mixed.set("new", "value");
+    CHECK(!mixed.exists("recent"));
+    CHECK(mixed.llen("hot") == 1);
+    CHECK(mixed.get("new").value() == "value");
+
+    mixed.set("hot", "overwritten");
+    mixed.set("newer", "2");
+    CHECK(mixed.get("hot").value() == "overwritten");
+    CHECK(!mixed.exists("new"));
 }
 
 int main() {
@@ -144,7 +159,7 @@ int main() {
     test_wrong_type();
     test_list_ops();
     test_hash_ops();
-    test_lru_eviction();
+    test_lfu_eviction();
 
     if (g_failures == 0) { std::cout << "ALL STORE TESTS PASSED\n"; return 0; }
     std::cout << g_failures << " CHECK(S) FAILED\n";
